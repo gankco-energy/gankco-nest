@@ -308,7 +308,7 @@ const jtJob = {
     const items = j.items; const bySec = Object.keys(JT_SEC).map(k => [k, items.filter(i => i.section === k)]).filter(([, a]) => a.length);
     return `<section class="panel"><header><h2>Wells</h2><span class="meta">${plural(j.wells.length, 'well')}</span>${j.can_write && j.status !== 'closed' ? `<span class="right"><button class="btn small" id="jt-addwell">${ico('plus')}Add well</button></span>` : ''}</header>
         ${j.wells.length ? `<ul class="list">${j.wells.map(w => `<li><div style="flex:1"><div class="name">${esc(w.name)}</div><div class="sub">${esc(w.field || j.field || '')} · ${plural(j.reports.filter(r => r.well_id === w.id).length, 'report')}</div></div>
-          ${j.can_write ? `<div class="end"><button class="btn small" data-wedit="${w.id}">Rename</button>${admin ? ` <button class="btn small danger" data-wdel="${w.id}">${ico('trash')}</button>` : ''}</div>` : ''}</li>`).join('')}</ul>`
+          ${j.can_write || j.my_off_until ? `<div class="end"><a class="btn small" href="#/jt/report/new?job=${j.id}&well=${w.id}">${ico('plus')}New report</a>${j.can_write ? ` <button class="btn small" data-wedit="${w.id}">Rename</button>` : ''}${admin ? ` <button class="btn small danger" data-wdel="${w.id}">${ico('trash')}</button>` : ''}</div>` : ''}</li>`).join('')}</ul>`
           : `<div class="empty">Add the first well. Engineers can add the next one as the crew moves.</div>`}</section>
       ${jtCrewPanel(j, manage)}
       <section class="panel"><header><h2>POB categories</h2><span class="meta">On the HSE report and the daily report</span>${manage ? `<span class="right"><button class="btn small" id="jt-pobcats">${ico('edit')}Change</button></span>` : ''}</header>
@@ -629,13 +629,15 @@ let jtReportTimer = null;
 const jtSameDay = at => new Date(at).toDateString() === new Date().toDateString();
 const jtReport = {
   async load(parts, params) {
-    this.key = null; this.r = null; this.behalf = false; if (this.autoInst) { this.autoInst.stop(); this.autoInst = null; }
+    this.key = null; this.r = null; this.chooser = null; this.behalf = false; if (this.autoInst) { this.autoInst.stop(); this.autoInst = null; }
     if (parts[2] === 'new') {
       const jobId = +params?.get('job');
       if (!jobId) return this.picker();
       const j = this.j = await jtCached('job.' + jobId, () => q(sb.rpc('jt_job_get', { p_id: jobId })));
       if (!j.can_write && !j.my_off_until) return topbar('New daily report') + `<div class="notice">You’re not on the crew of ${esc(j.job_no)}. Ask an operations manager to add you.</div><a class="btn" href="#/jt/job/${j.id}">Open the job</a>`;
       const date = params.get('date') || (j.can_write ? localISO(0) : j.my_off_until);
+      // 3.0.16g: more than one well and none chosen: ask which well (instead of opening the last well's report)
+      if (!params.get('well') && j.wells.length > 1) return this.wellChooser(j, date);
       let wellId = +params.get('well') || (j.reports[0]?.well_id) || j.wells[j.wells.length - 1]?.id || null;
       // an existing report for that well and day opens instead
       const ex = j.reports.find(r => r.well_id === wellId && r.report_date === date);
@@ -716,7 +718,9 @@ const jtReport = {
       ${(() => { const w = jtOutbox().find(x => x.key === this.key); return !w ? '' : w.error ? `<div class="notice bad">This report was saved on the phone but couldn’t be sent: ${esc(w.error)} Fix it and press Save again.</div>` : `<div class="notice jt-wait">${ico('clock')} Waiting for signal: this report is saved on the phone and will be sent by itself.</div>`; })()}
       <form id="jt-dor" class="jt-dor" novalidate>
       <section class="panel"><header><h2>Well and date</h2></header><div class="body">
-        <div class="row2"><label class="f">Well<select name="well_id" required>${j.wells.map(w => opt(w.id, w.name, v.well_id)).join('')}</select>${j.can_write ? `<span class="hint"><a href="#" id="jt-addwell2">Moved to a new well? Add it</a></span>` : ''}</label>
+        <div class="row2"><label class="f">Well<select name="well_id" required ${r.id ? 'disabled' : ''}>${j.wells.map(w => opt(w.id, w.name, v.well_id)).join('')}</select>${r.id
+          ? `<span class="hint jt-wellhint">${ico('lock')}This report is for ${esc(r.well || 'this well')}. <a href="#/jt/report/new?job=${j.id}&date=${esc(v.report_date)}">Report on another well instead</a>${admin || r.is_lead ? ` · <a href="#" id="jt-wellfix">Wrong well? Change it</a>` : ''}</span>`
+          : j.can_write ? `<span class="hint"><a href="#" id="jt-addwell2">Moved to a new well? Add it</a></span>` : ''}</label>
         <label class="f">Date<input type="date" name="report_date" value="${esc(v.report_date)}" max="${j.can_write || jtAdmin() ? localISO(1) : (j.my_off_until || localISO(1))}" required></label></div>
         ${others.length ? `<p class="muted small">Also on this day: ${others.map(o => `<a href="#/jt/report/${o.id}">${esc(o.well)}</a>`).join(', ')}</p>` : ''}
         ${!j.wells.length ? '<div class="notice">Add the well first.</div>' : ''}</div></section>
@@ -758,7 +762,7 @@ const jtReport = {
     const f = $('#jt-dor', main); const x = Object.fromEntries(new FormData(f).entries());
     const eq = {}; $$('.jt-eqseg', main).forEach(s => { const on = $('button.on', s); if (on) eq[s.dataset.g] = on.dataset.v; });
     const ops = this.opsNow(main).filter(o => o.desc);
-    const p = { id: this.r.id, job_id: this.j.id, well_id: +x.well_id || null, report_date: x.report_date, client_reps: x.client_reps, gankco_rep: x.gankco_rep,
+    const p = { id: this.r.id, job_id: this.j.id, well_id: +x.well_id || this.r.well_id || null, report_date: x.report_date, client_reps: x.client_reps, gankco_rep: x.gankco_rep,
       summary: x.summary, ops, day_end: x.day_end || '', equipment: eq, comments: x.comments, look_ahead: x.look_ahead };
     return p;
   },
@@ -856,7 +860,27 @@ const jtReport = {
     jtOutboxSet(jtOutbox().map(x => x.key === old ? { ...x, key: this.key, p: { ...x.p, id } } : x));
     history.replaceState(null, '', '#/jt/report/' + id);
   },
+  // 3.0.16g: which well is this report for? Each well shows whether that day already has its report
+  wellChooser(j, date) {
+    this.chooser = { j, date };
+    const today = date === localISO(0);
+    const rows = j.wells.map(w => ({ w, r: j.reports.find(x => x.well_id === w.id && x.report_date === date) }));
+    const maxD = j.can_write || jtAdmin() ? localISO(1) : (j.my_off_until || localISO(1));
+    return topbar('New daily report', `${esc(j.job_no)} · which well?`, `<a class="btn" href="#/jt/job/${j.id}">Back to job</a>`) +
+      `<section class="panel"><header><h2>${esc(jtDay(date))}</h2><span class="right"><label class="jt-chdate">Day <input type="date" id="jtc-date" value="${esc(date)}" max="${esc(maxD)}"></label></span></header>
+        <ul class="list jt-wellpick">${rows.map(({ w, r }) => `<li class="clickrow" data-go="${r ? '#/jt/report/' + r.id : `#/jt/report/new?job=${j.id}&well=${w.id}&date=${date}`}">
+          <div style="flex:1;min-width:0"><div class="name">${esc(w.name)}</div><div class="sub">${esc(w.field || j.field || '')}${r ? ` · ${today ? 'today’s' : 'this day’s'} report is started` : ''}</div></div>
+          ${r ? `${jtChip(JT_RSTATUS, r.status)} <span class="btn small">Open</span>` : `<span class="btn small primary">${ico('plus')}Start ${today ? 'today’s' : 'this day’s'} report</span>`}</li>`).join('')}</ul>
+        ${j.can_write ? `<div class="body jt-chadd"><button class="btn" id="jtc-add">${ico('plus')}A new well</button> <span class="muted small">Moved to a well that isn’t listed? Add it, then start its report.</span></div>` : ''}</section>`;
+  },
+  bindChooser(main) {
+    const { j, date } = this.chooser;
+    $$('[data-go]', main).forEach(li => li.onclick = () => go(li.dataset.go));
+    const d = $('#jtc-date', main); if (d) d.onchange = () => { if (d.value) go(`#/jt/report/new?job=${j.id}&date=${d.value}`); };
+    const a = $('#jtc-add', main); if (a) a.onclick = async () => { const id = await jtWellForm(j); if (id) { go(`#/jt/report/new?job=${j.id}&well=${id}&date=${date}`); } };
+  },
   bind(main) {
+    if (this.chooser) return this.bindChooser(main);
     const r = this.r; if (!r) return; const self = this; clearInterval(jtReportTimer);
     // photos
     const phs = $$('[data-ph]', main);
@@ -913,6 +937,9 @@ const jtReport = {
     $$('.jt-eqseg', main).forEach(s => $$('button', s).forEach(b => b.onclick = () => { $$('button', s).forEach(x => x.className = ''); b.className = 'on ' + JT_EQ[b.dataset.v][0]; keep(); }));
     $('#jt-dor', main).addEventListener('input', keep); $('#jt-dor', main).addEventListener('change', keep);
     const dis = $('#jt-discard', main); if (dis) dis.onclick = () => { try { localStorage.removeItem(this.key); } catch (e) { } render({ quiet: true }); };
+    const wf = $('#jt-wellfix', main); if (wf) wf.onclick = e => { e.preventDefault();
+      if (!confirm(`Move this report to another well? Only do this if it was put on the wrong well. To report on a second well the same day, use “Report on another well instead”.`)) return;
+      const sel = $('[name=well_id]', main); sel.disabled = false; sel.focus(); wf.remove(); };
     const aw = $('#jt-addwell2', main); if (aw) aw.onclick = async e => { e.preventDefault(); keep(); const id = await jtWellForm(this.j); if (id) { this.j = await q(sb.rpc('jt_job_get', { p_id: this.j.id })); } };
     const save = async submit => {
       sortRows(); const p = this.collect(main);
