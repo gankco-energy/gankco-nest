@@ -1048,7 +1048,9 @@ const jtHse = {
         <input name="weather" value="${esc(v.weather || '')}" placeholder="Calm and Cloudy" list="hs-wx"><datalist id="hs-wx">${JT_WX.map(x => `<option value="${x}">`).join('')}</datalist></div></section>
       <section class="panel"><header><h2>General information and man-hours</h2><span class="meta" id="hs-mh"></span></header><div class="body">
         <div class="jt-pobgrid">${this.cats().map(c => `<label class="f">${esc(jtPobLabel(c, j))}<input type="number" min="0" step="1" inputmode="numeric" data-pob="${esc(c)}" value="${esc((v.pob || {})[c] ?? '')}"></label>`).join('')}</div>
-        <div class="jt-facts mt"><div><span>Total POB</span><b id="hs-tot">0</b></div><div><span>Man-hours (POB × ${h.shift_hours || 12})</span><b id="hs-hrs">0</b></div><div><span>Cumulative man-hours</span><b id="hs-cum">0</b></div></div>
+        <div class="row2 mt"><label class="f">Hours on this well<input type="number" name="hours" id="hs-hours" min="0.5" max="24" step="0.5" inputmode="decimal" value="${esc(v.hours ?? '')}" placeholder="${esc(h.shift_hours || 12)}">
+          <span class="hint" id="hs-hrhint">The whole ${esc(h.shift_hours || 12)}-hour shift, unless the crew moved to another well that day. Then put the hours spent here.</span></label><div></div></div>
+        <div class="jt-facts mt"><div><span>Total POB</span><b id="hs-tot">0</b></div><div><span>Man-hours (POB × <span id="hs-hx">${esc(v.hours || h.shift_hours || 12)}</span> h)</span><b id="hs-hrs">0</b></div><div><span>Cumulative man-hours</span><b id="hs-cum">0</b></div></div>
         <label class="f mt">Topic discussed at the toolbox talk<input name="tbt_topic" value="${esc(v.tbt_topic || '')}" placeholder="Site safety during mobilisation and spotting"></label>
         <label class="f">Task<textarea name="task" rows="3" placeholder="What the crew did today, e.g. Kick-off meeting; medicals; permit raised and signed">${esc(v.task || '')}</textarea></label></div></section>
       <section class="panel"><header><h2>Hazards identification</h2><span class="meta" id="hs-hzc"></span></header><div class="body">
@@ -1083,7 +1085,7 @@ const jtHse = {
         <div><span>Client</span><b>${esc(j.client?.name || '')}</b></div><div><span>Client rep(s)</span><b>${esc(h.client_reps || '—')}</b></div><div><span>GANKCO rep</span><b>${esc(h.gankco_rep || '—')}</b></div>
         <div><span>Client HSE rep</span><b>${esc(h.client_hse_rep || '—')}</b></div><div><span>GANKCO HSE rep</span><b>${esc(h.gankco_hse_rep || '—')}</b></div><div><span>Field · well</span><b>${esc([h.well_field, h.well].filter(Boolean).join(' · '))}</b></div>
         <div><span>Weather</span><b>${esc(h.weather || '—')}</b></div><div><span>POB</span><b>${esc(jtPobText(h.pob, j))}</b></div>
-        <div><span>Man-hours</span><b>${jtNum(h.man_hours) || 0} <span class="sub">(${jtNum((+P.man_hours || 0) + (+h.man_hours || 0))} on the job)</span></b></div>
+        <div><span>Man-hours</span><b>${jtNum(h.man_hours) || 0}${h.hours ? ` <span class="sub">(${jtNum(h.hours)} h on this well)</span>` : ''} <span class="sub">(${jtNum((+P.man_hours || 0) + (+h.man_hours || 0))} on the job)</span></b></div>
         <div><span>HSE comment</span><b>${esc(h.hse_comment || '—')}</b></div></div></section>
       <section class="panel"><header><h2>Toolbox talk and tasks</h2></header><div class="body"><p><b>Toolbox talk:</b> ${esc(h.tbt_topic || '—')}</p><p class="jt-pre"><b>Task:</b> ${esc(h.task || '—')}</p></div></section>
       <section class="panel"><header><h2>Hazards identification</h2><span class="meta">${plural((h.hazards || []).length, 'hazard')}</span></header>
@@ -1104,7 +1106,7 @@ const jtHse = {
     const activities = {}; $$('[data-act]', main).forEach(i => { activities[i.dataset.act] = +i.value || 0; });
     const hazards = $$('.jt-hz', main).map(r => ({ desc: $('.jt-hzd', r).value.trim(), type: $('.jt-hzt button.on', r)?.dataset.v || '', action: $('.jt-hza', r).value.trim() })).filter(x2 => x2.desc || x2.action);
     return { id: this.h.id, job_id: this.h.job.id, well_id: +x.well_id || null, report_date: x.report_date, client_reps: x.client_reps, gankco_rep: x.gankco_rep, client_hse_rep: x.client_hse_rep,
-      gankco_hse_rep: x.gankco_hse_rep, weather: x.weather, pob, tbt_topic: x.tbt_topic, task: x.task, incidents, activities, hazards, inspection: x.inspection, hse_comment: x.hse_comment };
+      gankco_hse_rep: x.gankco_hse_rep, weather: x.weather, pob, hours: x.hours ?? '', tbt_topic: x.tbt_topic, task: x.task, incidents, activities, hazards, inspection: x.inspection, hse_comment: x.hse_comment };
   },
   bind(main) {
     const h = this.h; if (!h) return;
@@ -1121,7 +1123,13 @@ const jtHse = {
     com.addEventListener('input', () => { com.dataset.auto = com.value.trim() ? '' : '1'; });
     // totals, cumulatives and the HSE comment follow what's typed
     const sums = () => {
-      const tot = $$('[data-pob]', main).reduce((a, i) => a + (+i.value || 0), 0), hrs = tot * (h.shift_hours || 12);
+      // 3.0.16 fix: man-hours from the hours on this well (a day split between wells isn't counted twice)
+      const shift = +h.shift_hours || 12, hw = +$('#hs-hours', main)?.value || shift;
+      const tot = $$('[data-pob]', main).reduce((a, i) => a + (+i.value || 0), 0), hrs = tot * hw;
+      if ($('#hs-hx', main)) $('#hs-hx', main).textContent = jtNum(hw);
+      const hh = $('#hs-hrhint', main), other = this.dayOther || 0;
+      if (hh) hh.innerHTML = other ? `${esc(this.dayWells)} already ${this.dayN === 1 ? 'has' : 'have'} <b>${jtNum(other)} h</b> on this day${other + hw > shift ? `. <span class="jt-warn">With ${jtNum(hw)} h here that’s ${jtNum(other + hw)} h, more than the ${jtNum(shift)}-hour shift: the crew would be counted twice.</span>` : `, so this well has ${jtNum(hw)} h (${jtNum(other + hw)} h for the day).`}`
+        : `The whole ${jtNum(shift)}-hour shift, unless the crew moved to another well that day. Then put the hours spent here.`;
       $('#hs-tot', main).textContent = tot; $('#hs-hrs', main).textContent = jtNum(hrs) || 0; $('#hs-cum', main).textContent = jtNum((+h.prior?.man_hours || 0) + hrs) || 0;
       $('#hs-mh', main).textContent = tot ? `${tot} on board · ${jtNum(hrs)} man-hours` : '';
       const hz = $$('.jt-hz', main).map(r => $('.jt-hzt button.on', r)?.dataset.v);
@@ -1142,6 +1150,20 @@ const jtHse = {
     $('#hs-hzadd', main).onclick = () => { $('#hs-hz', main).insertAdjacentHTML('beforeend', this.hzRow()); wireHz(); $$('.jt-hzd', main).pop().focus(); keep(); };
     wireHz(); sums();
     form.addEventListener('input', () => { sums(); keep(); }); form.addEventListener('change', keep);
+    this.dayCheck = async (fill) => {
+      const p = this.collect(main); if (!p.well_id || !p.report_date || h.offline || !navigator.onLine) return;
+      try {
+        const rs = (await q(sb.from('jt_hse').select('id,well_id,hours').eq('job_id', h.job.id).eq('report_date', p.report_date))).filter(x => x.well_id !== p.well_id && x.id !== h.id);
+        const shift = +h.shift_hours || 12;
+        this.dayOther = rs.reduce((a, x) => a + (+x.hours || shift), 0); this.dayN = rs.length;
+        this.dayWells = rs.map(x => (h.wells || []).find(w => w.id === x.well_id)?.name || 'Another well').join(' and ');
+        const hi = $('#hs-hours', main);
+        if (fill && hi && hi.value === '' && this.dayOther > 0) { hi.value = Math.max(shift - this.dayOther, 0.5); keep(); }
+        sums();
+      } catch (e) { }
+    };
+    this.dayCheck(!h.id);
+    ['well_id', 'report_date'].forEach(n => $(`[name=${n}]`, main)?.addEventListener('change', () => this.dayCheck(!h.id)));
     const dis = $('#hs-discard', main); if (dis) dis.onclick = () => { try { localStorage.removeItem(this.key); } catch (e) { } render({ quiet: true }); };
     // a new report moved to another well or day: that day may already have one, and the totals before it change
     if (!h.id) ['well_id', 'report_date'].forEach(n => $(`[name=${n}]`, main).addEventListener('change', async () => {
