@@ -2314,3 +2314,10 @@ label.mr-pack { font-size: 13px; font-weight: 500; gap: 6px; white-space: nowrap
 #bx-rows tr.bx-new td { background: #FFF4D6; transition: background 1s; }
 #bx-rows thead th { position: sticky; top: 0; z-index: 3; background: #F6F7F9; }
 #bx-rows table { border-collapse: separate; border-spacing: 0; }
+/* 3.0.16g: New daily report asks which well */
+.jt-wellpick li { gap: 10px; flex-wrap: wrap; } .jt-wellpick li .btn svg { width: 14px; height: 14px; }
+.jt-chdate { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin: 0; } .jt-chdate input { margin: 0; width: auto; }
+select[name=well_id]:disabled { background-color: var(--steel); color: var(--ink); opacity: 1; cursor: not-allowed; border-style: dashed; }
+.jt-wellhint { display: block; } .jt-wellhint svg { width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; }
+.jt-wellhint a { color: var(--brand-deep); font-weight: 600; text-decoration: none; } .jt-wellhint a:hover { text-decoration: underline; }
+.jt-chadd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
