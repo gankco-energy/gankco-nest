@@ -17,6 +17,10 @@ const jtRole = () => appRole('jobtrack');
 const jtAdmin = () => jtRole() === 'admin' && !S.viewAs;
 const jtWriter = () => ['admin', 'engineer'].includes(jtRole()) && !S.viewAs;
 // 3.0.11: the HSE person on a job (or a lead whose HSE person isn't on Nest) fills its HSE Daily Reports
+// 32e: a well takes reports up to the day it finished
+const jtWellOpen = (w, date) => !w.finished_on || (!!date && date <= w.finished_on);
+const jtOpenWells = (j, date) => (j.wells || []).filter(w => jtWellOpen(w, date));
+const jtHseWho = (j, w) => w && 'hse_who' in w ? w.hse_who : j.hse_who;
 const jtHseWriter = () => !S.viewAs && (jtAdmin() || (S.jt.cfg?.my_hse || 0) > 0);
 // 3.0.9: engineers can start a job (JobTrack settings → Jobs), and they lead it
 const jtCanStart = () => !S.viewAs && !!S.jt.cfg?.can_start;
@@ -250,8 +254,8 @@ const jtJob = {
       `${j.is_crew || jtAdmin() ? '' : `<div class="notice">You can look at everything on this job. Only its crew and the operations managers work on it.</div>`}` +
       `<section class="panel"><div class="body jt-facts">
         <div><span>Status</span>${jtChip(JT_STATUS, j.status)}</div><div><span>Client</span><b>${esc(j.client?.name || '—')}</b></div>
-        <div><span>Client PO</span><b>${esc(j.client_po || '—')}</b></div><div><span>Lead engineer</span><b>${esc(j.lead_name || '—')}</b></div>
-        <div><span>Wells</span><b>${j.wells.length ? esc(j.wells.map(w => w.name).join(', ')) : '—'}</b></div><div><span>Crew</span><b>${j.crew.length}</b></div>
+        <div><span>Client PO</span><b>${esc(j.client_po || '—')}</b></div><div><span>${j.teams ? 'Job lead' : 'Lead engineer'}</span><b>${esc(j.lead_name || '—')}</b></div>
+        <div><span>Wells</span><b>${j.wells.length ? esc(j.wells.map(w => w.name + (w.finished_on ? ' (finished)' : '')).join(', ')) : '—'}</b></div><div><span>Crew</span><b>${j.crew.length}</b></div>
         <div><span>Mobilised</span><b>${j.mob_date ? fd(j.mob_date) : '—'}</b></div><div><span>Demobilised</span><b>${j.demob_date ? fd(j.demob_date) : '—'}</b></div>
         <div><span>Service line</span><b>${j.line ? esc([j.line.code, j.line.name].filter(Boolean).join(' · ')) : '—'}</b></div><div><span>Equipment groups</span><b>${esc((j.groups || []).join(', '))}</b></div></div></section>
       <nav class="tabs">${tabs.map(([k, l]) => `<a href="#/jt/job/${j.id}?t=${k}" class="${this.tab === k ? 'on' : ''}">${l}</a>`).join('')}</nav>${body}`;
@@ -270,7 +274,7 @@ const jtJob = {
   hse(j) {
     const list = j.hse || [], T = j.hse_totals || {}, I = T.incidents || {}, A = T.activities || {};
     const tot = k => +I[k] || 0;
-    const who = j.hse_id ? esc(j.crew.find(c => c.is_hse)?.name || 'The HSE person') : j.crew.some(c => c.is_hse) ? 'The lead engineer' : null;
+    const who = j.teams && j.wells.some(w => w.own_hse) ? 'Each well’s HSE person' : j.hse_id ? esc(j.crew.find(c => c.is_hse)?.name || 'The HSE person') : j.crew.some(c => c.is_hse) ? 'The lead engineer' : null;
     return `<section class="panel"><header><h2>Running totals</h2><span class="meta">${plural(T.reports || 0, 'HSE report')} on this job</span></header><div class="body jt-facts">
         <div><span>Man-hours</span><b>${jtNum(T.man_hours) || 0}</b></div><div><span>Unsafe acts / conditions</span><b>${tot('ua')} / ${tot('uc')}</b></div>
         <div><span>Near misses</span><b>${tot('nm')}</b></div><div><span>First aid / medical treatment</span><b>${tot('fac')} / ${tot('mtc')}</b></div>
@@ -306,10 +310,7 @@ const jtJob = {
   setup(j) {
     const admin = jtAdmin(); const manage = j.can_manage && !S.viewAs && (admin || j.status !== 'closed');
     const items = j.items; const bySec = Object.keys(JT_SEC).map(k => [k, items.filter(i => i.section === k)]).filter(([, a]) => a.length);
-    return `<section class="panel"><header><h2>Wells</h2><span class="meta">${plural(j.wells.length, 'well')}</span>${j.can_write && j.status !== 'closed' ? `<span class="right"><button class="btn small" id="jt-addwell">${ico('plus')}Add well</button></span>` : ''}</header>
-        ${j.wells.length ? `<ul class="list">${j.wells.map(w => `<li><div style="flex:1"><div class="name">${esc(w.name)}</div><div class="sub">${esc(w.field || j.field || '')} · ${plural(j.reports.filter(r => r.well_id === w.id).length, 'report')}</div></div>
-          ${j.can_write || j.my_off_until ? `<div class="end"><a class="btn small" href="#/jt/report/new?job=${j.id}&well=${w.id}">${ico('plus')}New report</a>${j.can_write ? ` <button class="btn small" data-wedit="${w.id}">Rename</button>` : ''}${admin ? ` <button class="btn small danger" data-wdel="${w.id}">${ico('trash')}</button>` : ''}</div>` : ''}</li>`).join('')}</ul>`
-          : `<div class="empty">Add the first well. Engineers can add the next one as the crew moves.</div>`}</section>
+    return jtWellsPanel(j, manage) + `
       ${jtCrewPanel(j, manage)}
       <section class="panel"><header><h2>POB categories</h2><span class="meta">On the HSE report and the daily report</span>${manage ? `<span class="right"><button class="btn small" id="jt-pobcats">${ico('edit')}Change</button></span>` : ''}</header>
         <div class="body"><div class="jt-cats">${(j.pob_cats || []).map(c => `<span class="linebadge">${esc(jtPobLabel(c, j))}</span>`).join(' ')}</div>
@@ -336,6 +337,10 @@ const jtJob = {
     const nr = $('#jt-newr', main); if (nr) nr.onclick = () => jtNewTicket(j, 'reimb');
     const aw = $('#jt-addwell', main); if (aw) aw.onclick = () => jtWellForm(j);
     $$('[data-wedit]', main).forEach(b => b.onclick = () => jtWellForm(j, j.wells.find(w => w.id === +b.dataset.wedit)));
+    $$('[data-wteam]', main).forEach(b => b.onclick = () => jtWellTeamForm(j, j.wells.find(w => w.id === +b.dataset.wteam)));
+    $$('[data-wfin]', main).forEach(b => b.onclick = () => jtWellFinishForm(j, j.wells.find(w => w.id === +b.dataset.wfin)));
+    $$('[data-wopen]', main).forEach(b => b.onclick = async () => { const w = j.wells.find(x => x.id === +b.dataset.wopen); if (!confirm(`Reopen ${w.name}? It goes back on the which-well lists and the 4pm reminder.`)) return;
+      try { await q(sb.rpc('jt_well_reopen', { p_well: w.id })); toast(w.name + ' reopened'); render({ quiet: true }); } catch (e) { toast(niceError(e), true); } });
     $$('[data-wdel]', main).forEach(b => b.onclick = async () => { const w = j.wells.find(x => x.id === +b.dataset.wdel); if (!confirm(`Remove ${w.name} from this job?`)) return;
       try { await q(sb.rpc('jt_well_delete', { p_id: w.id })); toast('Well removed'); render({ quiet: true }); } catch (e) { toast(niceError(e), true); } });
     const cr = $('#jt-crew', main); if (cr) cr.onclick = () => jtCrewForm(j);
@@ -637,19 +642,23 @@ const jtReport = {
       if (!j.can_write && !j.my_off_until) return topbar('New daily report') + `<div class="notice">You’re not on the crew of ${esc(j.job_no)}. Ask an operations manager to add you.</div><a class="btn" href="#/jt/job/${j.id}">Open the job</a>`;
       const date = params.get('date') || (j.can_write ? localISO(0) : j.my_off_until);
       // 3.0.16g: more than one well and none chosen: ask which well (instead of opening the last well's report)
-      if (!params.get('well') && j.wells.length > 1) return this.wellChooser(j, date);
-      let wellId = +params.get('well') || (j.reports[0]?.well_id) || j.wells[j.wells.length - 1]?.id || null;
+      // 32e: finished wells drop out (a well takes reports up to the day it finished)
+      const open = jtOpenWells(j, date);
+      if (!params.get('well') && (open.length > 1 || (!open.length && j.wells.length))) return this.wellChooser(j, date);
+      let wellId = +params.get('well') || open[0]?.id || (j.reports[0]?.well_id) || j.wells[j.wells.length - 1]?.id || null;
       // an existing report for that well and day opens instead
       const ex = j.reports.find(r => r.well_id === wellId && r.report_date === date);
       if (ex) { setTimeout(() => go('#/jt/report/' + ex.id), 0); return '<div class="loading">Opening…</div>'; }
       // the last report before this day (from the job's list when there's no signal)
       let prev = null;
-      try { if (!navigator.onLine) throw new Error('Failed to fetch'); prev = (await q(sb.from('jt_reports').select('client_reps,gankco_rep,equipment').eq('job_id', j.id).lte('report_date', date).order('report_date', { ascending: false }).limit(1)))[0]; }
-      catch (e) { if (!jtNetErr(e)) throw e; prev = j.reports.find(r => r.report_date <= date) || null; }
-      const hseCrew = j.crew.find(c => c.is_hse);
-      this.r = { id: null, job_id: j.id, well_id: wellId, report_date: date, status: 'draft', client_reps: prev?.client_reps || j.client_reps || '', gankco_rep: prev?.gankco_rep || j.lead_name || '',
+      try { if (!navigator.onLine) throw new Error('Failed to fetch'); const ps = await q(sb.from('jt_reports').select('client_reps,gankco_rep,equipment,well_id').eq('job_id', j.id).lte('report_date', date).order('report_date', { ascending: false }).limit(30));
+        prev = ps.find(r => r.well_id === wellId) || ps[0]; }
+      catch (e) { if (!jtNetErr(e)) throw e; const ps = j.reports.filter(r => r.report_date <= date); prev = ps.find(r => r.well_id === wellId) || ps[0] || null; }
+      const hseCrew = j.crew.find(c => c.is_hse), W = j.wells.find(x => x.id === wellId), me = S.profile.id;
+      this.r = { id: null, job_id: j.id, well_id: wellId, report_date: date, status: 'draft', client_reps: prev?.client_reps || j.client_reps || '', gankco_rep: (W?.own_lead && W.lead_name) || (prev?.well_id === wellId && prev?.gankco_rep) || j.lead_name || prev?.gankco_rep || '',
         summary: '', ops: [{ from: '06:00', desc: '' }], day_end: '', equipment: prev?.equipment || {}, comments: '', look_ahead: '',
-        photos: [], can_edit: true, hse_id: j.hse_id || null, hse_name: hseCrew?.name || '', hse_who: j.hse_who, is_hse: !!j.is_hse, is_lead: j.lead_id === S.profile.id };
+        photos: [], can_edit: true, hse_id: (W && 'hse_eff' in W ? W.hse_eff : j.hse_id) || null, hse_name: (W && 'hse_name' in W ? W.hse_name : hseCrew?.name) || '', hse_who: jtHseWho(j, W),
+        is_hse: W && 'hse_eff' in W ? W.hse_eff === me : !!j.is_hse, is_lead: j.lead_id === me || W?.lead_eff === me };
       this.key = `nest.jt.dor.new.${j.id}`;
     } else {
       const id = +parts[2];
@@ -718,7 +727,7 @@ const jtReport = {
       ${(() => { const w = jtOutbox().find(x => x.key === this.key); return !w ? '' : w.error ? `<div class="notice bad">This report was saved on the phone but couldn’t be sent: ${esc(w.error)} Fix it and press Save again.</div>` : `<div class="notice jt-wait">${ico('clock')} Waiting for signal: this report is saved on the phone and will be sent by itself.</div>`; })()}
       <form id="jt-dor" class="jt-dor" novalidate>
       <section class="panel"><header><h2>Well and date</h2></header><div class="body">
-        <div class="row2"><label class="f">Well<select name="well_id" required ${r.id ? 'disabled' : ''}>${j.wells.map(w => opt(w.id, w.name, v.well_id)).join('')}</select>${r.id
+        <div class="row2"><label class="f">Well<select name="well_id" required ${r.id ? 'disabled' : ''}>${j.wells.filter(w => w.id === v.well_id || jtWellOpen(w, v.report_date)).map(w => opt(w.id, w.name, v.well_id)).join('')}</select>${r.id
           ? `<span class="hint jt-wellhint">${ico('lock')}This report is for ${esc(r.well || 'this well')}. <a href="#/jt/report/new?job=${j.id}&date=${esc(v.report_date)}">Report on another well instead</a>${admin || r.is_lead ? ` · <a href="#" id="jt-wellfix">Wrong well? Change it</a>` : ''}</span>`
           : j.can_write ? `<span class="hint"><a href="#" id="jt-addwell2">Moved to a new well? Add it</a></span>` : ''}</label>
         <label class="f">Date<input type="date" name="report_date" value="${esc(v.report_date)}" max="${j.can_write || jtAdmin() ? localISO(1) : (j.my_off_until || localISO(1))}" required></label></div>
@@ -864,13 +873,16 @@ const jtReport = {
   wellChooser(j, date) {
     this.chooser = { j, date };
     const today = date === localISO(0);
-    const rows = j.wells.map(w => ({ w, r: j.reports.find(x => x.well_id === w.id && x.report_date === date) }));
+    const rows = jtOpenWells(j, date).map(w => ({ w, r: j.reports.find(x => x.well_id === w.id && x.report_date === date) }));
+    const done = j.wells.filter(w => !jtWellOpen(w, date));
     const maxD = j.can_write || jtAdmin() ? localISO(1) : (j.my_off_until || localISO(1));
     return topbar('New daily report', `${esc(j.job_no)} · which well?`, `<a class="btn" href="#/jt/job/${j.id}">Back to job</a>`) +
       `<section class="panel"><header><h2>${esc(jtDay(date))}</h2><span class="right"><label class="jt-chdate">Day <input type="date" id="jtc-date" value="${esc(date)}" max="${esc(maxD)}"></label></span></header>
         <ul class="list jt-wellpick">${rows.map(({ w, r }) => `<li class="clickrow" data-go="${r ? '#/jt/report/' + r.id : `#/jt/report/new?job=${j.id}&well=${w.id}&date=${date}`}">
-          <div style="flex:1;min-width:0"><div class="name">${esc(w.name)}</div><div class="sub">${esc(w.field || j.field || '')}${r ? ` · ${today ? 'today’s' : 'this day’s'} report is started` : ''}</div></div>
+          <div style="flex:1;min-width:0"><div class="name">${esc(w.name)}</div><div class="sub">${esc(w.field || j.field || '')}${j.teams && w.lead_name ? ` · lead ${esc(w.lead_name)}` : ''}${r ? ` · ${today ? 'today’s' : 'this day’s'} report is started` : ''}</div></div>
           ${r ? `${jtChip(JT_RSTATUS, r.status)} <span class="btn small">Open</span>` : `<span class="btn small primary">${ico('plus')}Start ${today ? 'today’s' : 'this day’s'} report</span>`}</li>`).join('')}</ul>
+        ${!rows.length ? `<div class="empty">Every well on this job is finished. Reopen one on the job page (Wells, crew &amp; items) to report on it again.</div>` : ''}
+        ${done.length ? `<div class="body jt-donewells">${ico('check')}<span>Finished: ${done.map(w => `${esc(w.name)} (${fd(w.finished_on)})`).join(', ')}</span></div>` : ''}
         ${j.can_write ? `<div class="body jt-chadd"><button class="btn" id="jtc-add">${ico('plus')}A new well</button> <span class="muted small">Moved to a well that isn’t listed? Add it, then start its report.</span></div>` : ''}</section>`;
   },
   bindChooser(main) {
@@ -999,22 +1011,35 @@ function jtPobText(pob, j, r) {
 }
 // a new HSE report with no signal: built from the job as it was last loaded
 function jtHseOffline(j, wellId, date) {
-  const L = j.hse_last || {}; const w = j.wells.find(x => x.id === wellId) || j.wells[j.wells.length - 1] || {};
+  const L = j.hse_last || {}; const w = j.wells.find(x => x.id === wellId) || jtOpenWells(j, date)[0] || j.wells[j.wells.length - 1] || {};
   const dor = j.reports.find(r => r.well_id === w.id && r.report_date === date);
   return { id: null, job_id: j.id, well_id: w.id, report_date: date, status: 'draft', client_reps: dor?.client_reps || L.client_reps || j.client_reps || '', gankco_rep: dor?.gankco_rep || L.gankco_rep || j.lead_name || '',
-    client_hse_rep: L.client_hse_rep || '', gankco_hse_rep: j.crew.find(c => c.is_hse)?.name || L.gankco_hse_rep || '', weather: L.weather || '', pob: L.pob || {}, incidents: {}, activities: {}, hazards: [],
+    client_hse_rep: L.client_hse_rep || '', gankco_hse_rep: ('hse_name' in w ? w.hse_name : j.crew.find(c => c.is_hse)?.name) || L.gankco_hse_rep || '', weather: L.weather || '', pob: L.pob || {}, incidents: {}, activities: {}, hazards: [],
     report_no: (j.hse || []).filter(h => h.well_id === w.id && h.report_date < date).length + 1, prior: j.hse_totals || {}, well: w.name, well_field: w.field || j.field,
     job: { id: j.id, job_no: j.job_no, project: j.project, job_type: j.job_type, field: j.field, status: j.status, lead_id: j.lead_id, pob_cats: j.pob_cats, client: j.client },
-    wells: j.wells.map(x => ({ id: x.id, name: x.name })), dor: dor ? { id: dor.id, status: dor.status } : null, hse_id: j.hse_id, hse_name: j.crew.find(c => c.is_hse)?.name || '',
-    who: j.hse_who, shift_hours: 12, can_edit: !!j.hse_who, can_review: false, offline: true };
+    wells: j.wells.map(x => ({ id: x.id, name: x.name, finished_on: x.finished_on, team: x.core || [] })), teams: !!j.teams, finished_on: w.finished_on,
+    dor: dor ? { id: dor.id, status: dor.status } : null, hse_id: 'hse_eff' in w ? w.hse_eff : j.hse_id, hse_name: ('hse_name' in w ? w.hse_name : j.crew.find(c => c.is_hse)?.name) || '',
+    who: jtHseWho(j, w), shift_hours: 12, can_edit: !!jtHseWho(j, w), can_review: false, offline: true };
 }
 
 const jtHse = {
   async load(parts, params) {
-    this.key = null; this.h = null;
+    this.key = null; this.h = null; this.chooser = null;
     if (parts[2] === 'new') {
       const jobId = +params?.get('job');
       if (!jobId) return this.picker();
+      // 3.0.16h: more than one well and none chosen: ask which well (instead of opening the last well's report)
+      if (!params.get('well')) {
+        const jj = await jtCached('job.' + jobId, () => q(sb.rpc('jt_job_get', { p_id: jobId }))).catch(() => null);
+        const off = !params.get('date') && !jj?.hse_who && jj?.my_off_until && (jj.crew_hist || []).some(c => c.is_hse && c.profile_id === S.profile.id);
+        if (jj && (jj.hse_who || off)) {
+          const d0 = params.get('date') || (off ? jj.my_off_until : localISO(0)), open = jtOpenWells(jj, d0);
+          // 32e: each well's HSE person fills its report; someone who fills only one open well goes straight to it
+          const mine = off ? open : open.filter(w => jtHseWho(jj, w));
+          if (mine.length === 1 && open.length > 1) { setTimeout(() => go(`#/jt/hse/new?job=${jobId}&well=${mine[0].id}&date=${d0}`), 0); return '<div class="loading">Opening…</div>'; }
+          if (open.length > 1 || (!open.length && jj.wells?.length)) return this.wellChooser(jj, d0);
+        }
+      }
       const wellId = +params.get('well') || null, date = params.get('date') || localISO(0);
       let h;
       try { if (!navigator.onLine) throw new Error('Failed to fetch'); h = await q(sb.rpc('jt_hse_get', { p_id: null, p_job: jobId, p_well: wellId, p_date: date })); }
@@ -1023,7 +1048,7 @@ const jtHse = {
       // 3.0.14: the HSE person who has just gone off finishes the report for their last day
       if (!h.who && !params.get('date')) { const jj = await jtCached('job.' + jobId, () => q(sb.rpc('jt_job_get', { p_id: jobId }))).catch(() => null);
         if (jj?.my_off_until && (jj.crew_hist || []).some(c => c.is_hse && c.profile_id === S.profile.id)) { setTimeout(() => go(`#/jt/hse/new?job=${jobId}${wellId ? '&well=' + wellId : ''}&date=${jj.my_off_until}`), 0); return '<div class="loading">Opening…</div>'; } }
-      if (!h.who) return topbar('New HSE report') + `<div class="notice">The HSE report for ${esc(h.job.job_no)} is filled by ${esc(h.hse_name || 'the HSE person on the crew')}, the lead engineer or an operations manager.</div><a class="btn" href="#/jt/job/${h.job.id}?t=hse">Open the job</a>`;
+      if (!h.who) return topbar('New HSE report') + `<div class="notice">The HSE report for ${esc(h.well || h.job.job_no)} is filled by ${esc(h.hse_name || 'the HSE person on the crew')}, ${h.teams ? 'the well’s lead' : 'the lead engineer'} or an operations manager.</div><a class="btn" href="#/jt/job/${h.job.id}?t=hse">Open the job</a>`;
       this.h = h; this.key = `nest.jt.hse.new.${h.job.id}`;
     } else {
       const id = +parts[2];
@@ -1033,6 +1058,27 @@ const jtHse = {
     const local = (() => { try { return JSON.parse(localStorage.getItem(this.key) || 'null'); } catch (e) { return null; } })();
     this.local = local && (!this.h.updated_at || local.at > new Date(this.h.updated_at).getTime()) && (this.h.id || (local.data.well_id === this.h.well_id && local.data.report_date === this.h.report_date)) ? local : null;
     return this.h.can_edit && !S.viewAs ? this.form() : this.view();
+  },
+  // 3.0.16h: which well is this HSE report for? Each well shows whether that day already has its HSE report and daily report
+  wellChooser(j, date) {
+    this.chooser = { j, date };
+    const today = date === localISO(0), day = today ? 'today’s' : 'this day’s';
+    const rows = jtOpenWells(j, date).map(w => ({ w, mine: !!jtHseWho(j, w) || !!j.my_off_until, h: (j.hse || []).find(x => x.well_id === w.id && x.report_date === date), r: (j.reports || []).find(x => x.well_id === w.id && x.report_date === date) }));
+    const done = j.wells.filter(w => !jtWellOpen(w, date));
+    const sub = ({ h, r }) => h ? `${day} HSE report is started` : r ? `${day} daily report is waiting for its HSE report` : `no daily report yet ${today ? 'today' : 'this day'}`;
+    return topbar('New HSE report', `${esc(j.job_no)} · which well?`, `<a class="btn" href="#/jt/job/${j.id}?t=hse">Back to job</a>`) +
+      `<section class="panel"><header><h2>${esc(jtDay(date))}</h2><span class="right"><label class="jt-chdate">Day <input type="date" id="jtc-date" value="${esc(date)}" max="${esc(localISO(1))}"></label></span></header>
+        <ul class="list jt-wellpick">${rows.map(x => `<li class="${x.h || x.mine ? 'clickrow' : 'jt-notmine'}" ${x.h || x.mine ? `data-go="${x.h ? '#/jt/hse/' + x.h.id : `#/jt/hse/new?job=${j.id}&well=${x.w.id}&date=${date}`}"` : ''}>
+          <div style="flex:1;min-width:0"><div class="name">${esc(x.w.name)}</div><div class="sub">${esc(x.w.field || j.field || '')} · ${sub(x)}${j.teams && x.w.hse_name ? ` · HSE ${esc(x.w.hse_name)}` : ''}</div></div>
+          ${x.h ? `${jtChip(JT_RSTATUS, x.h.status)} <span class="btn small">Open</span>` : x.mine ? `<span class="btn small primary">${ico('plus')}Start ${day} HSE report</span>` : `<span class="muted small">${esc(x.w.hse_name || 'Its HSE person')} fills it</span>`}</li>`).join('')}</ul>
+        ${!rows.length ? `<div class="empty">Every well on this job is finished.</div>` : ''}
+        ${done.length ? `<div class="body jt-donewells">${ico('check')}<span>Finished: ${done.map(w => `${esc(w.name)} (${fd(w.finished_on)})`).join(', ')}</span></div>` : ''}
+        <div class="body"><span class="muted small">Each well gets its own HSE report every day${j.teams ? ', filled by that well’s HSE person' : ''}. A well that isn’t listed is added on the job page.</span></div></section>`;
+  },
+  bindChooser(main) {
+    const { j } = this.chooser;
+    $$('[data-go]', main).forEach(li => li.onclick = () => go(li.dataset.go));
+    const d = $('#jtc-date', main); if (d) d.onchange = () => { if (d.value) go(`#/jt/hse/new?job=${j.id}&date=${d.value}`); };
   },
   // which job? (from the menu)
   async picker() {
@@ -1066,7 +1112,7 @@ const jtHse = {
       ${!wait ? '' : wait.error ? `<div class="notice bad">This report was saved on the phone but couldn’t be sent: ${esc(wait.error)} Fix it and press Save again.</div>` : `<div class="notice jt-wait">${ico('clock')} Waiting for signal: this report is saved on the phone and will be sent by itself.</div>`}
       <form id="hs-form" class="jt-dor" novalidate>
       <section class="panel"><header><h2>Well and date</h2></header><div class="body">
-        <div class="row2"><label class="f">Well<select name="well_id" required>${(h.wells || []).map(w => opt(w.id, w.name, v.well_id)).join('')}</select></label>
+        <div class="row2"><label class="f">Well<select name="well_id" required>${(h.wells || []).filter(w => w.id === v.well_id || jtWellOpen(w, v.report_date)).map(w => opt(w.id, w.name, v.well_id)).join('')}</select></label>
         <label class="f">Date<input type="date" name="report_date" value="${esc(v.report_date)}" max="${localISO(1)}" required></label></div></div></section>
       <section class="panel"><header><h2>People</h2></header><div class="body">
         <div class="row2"><label class="f">Client rep(s)<input name="client_reps" value="${esc(v.client_reps || '')}"></label><label class="f">GANKCO rep<input name="gankco_rep" value="${esc(v.gankco_rep || '')}"></label></div>
@@ -1074,9 +1120,11 @@ const jtHse = {
       <section class="panel"><header><h2>Weather condition</h2><span class="meta">Also on the daily report and the WhatsApp update</span></header><div class="body">
         <input name="weather" value="${esc(v.weather || '')}" placeholder="Calm and Cloudy" list="hs-wx"><datalist id="hs-wx">${JT_WX.map(x => `<option value="${x}">`).join('')}</datalist></div></section>
       <section class="panel"><header><h2>General information and man-hours</h2><span class="meta" id="hs-mh"></span></header><div class="body">
+        <div class="jt-crewq" id="hs-crewq" hidden><div class="jt-crewqt"><b id="hs-crewqw">Another well has an HSE report on this day.</b> Who is on this well?</div>
+          <div class="seg"><button type="button" data-cm="same">Same crew, moved here</button><button type="button" data-cm="sep">A separate crew</button></div></div>
         <div class="jt-pobgrid">${this.cats().map(c => `<label class="f">${esc(jtPobLabel(c, j))}<input type="number" min="0" step="1" inputmode="numeric" data-pob="${esc(c)}" value="${esc((v.pob || {})[c] ?? '')}"></label>`).join('')}</div>
         <div class="row2 mt"><label class="f">Hours on this well<input type="number" name="hours" id="hs-hours" min="0.5" max="24" step="0.5" inputmode="decimal" value="${esc(v.hours ?? '')}" placeholder="${esc(h.shift_hours || 12)}">
-          <span class="hint" id="hs-hrhint">The whole ${esc(h.shift_hours || 12)}-hour shift, unless the crew moved to another well that day. Then put the hours spent here.</span></label><div></div></div>
+          <span class="hint" id="hs-hrhint">The whole ${esc(h.shift_hours || 12)}-hour shift, unless the crew moved here from another well that day. Then put the hours spent here.</span></label><div></div></div>
         <div class="jt-facts mt"><div><span>Total POB</span><b id="hs-tot">0</b></div><div><span>Man-hours (POB × <span id="hs-hx">${esc(v.hours || h.shift_hours || 12)}</span> h)</span><b id="hs-hrs">0</b></div><div><span>Cumulative man-hours</span><b id="hs-cum">0</b></div></div>
         <label class="f mt">Topic discussed at the toolbox talk<input name="tbt_topic" value="${esc(v.tbt_topic || '')}" placeholder="Site safety during mobilisation and spotting"></label>
         <label class="f">Task<textarea name="task" rows="3" placeholder="What the crew did today, e.g. Kick-off meeting; medicals; permit raised and signed">${esc(v.task || '')}</textarea></label></div></section>
@@ -1133,10 +1181,13 @@ const jtHse = {
     const activities = {}; $$('[data-act]', main).forEach(i => { activities[i.dataset.act] = +i.value || 0; });
     const hazards = $$('.jt-hz', main).map(r => ({ desc: $('.jt-hzd', r).value.trim(), type: $('.jt-hzt button.on', r)?.dataset.v || '', action: $('.jt-hza', r).value.trim() })).filter(x2 => x2.desc || x2.action);
     return { id: this.h.id, job_id: this.h.job.id, well_id: +x.well_id || null, report_date: x.report_date, client_reps: x.client_reps, gankco_rep: x.gankco_rep, client_hse_rep: x.client_hse_rep,
-      gankco_hse_rep: x.gankco_hse_rep, weather: x.weather, pob, hours: x.hours ?? '', tbt_topic: x.tbt_topic, task: x.task, incidents, activities, hazards, inspection: x.inspection, hse_comment: x.hse_comment };
+      gankco_hse_rep: x.gankco_hse_rep, weather: x.weather, pob, hours: x.hours ?? '', separate: this.crewMode ? this.crewMode === 'sep' : null, tbt_topic: x.tbt_topic, task: x.task, incidents, activities, hazards, inspection: x.inspection, hse_comment: x.hse_comment };
   },
   bind(main) {
+    if (this.chooser) return this.bindChooser(main);
     const h = this.h; if (!h) return;
+    this.crewMode = null; this.autoHrs = null; this.dayOther = 0; this.dayN = 0; this.dayIds = []; this.teamApart = false; this.teamAsk = false;
+    const hh0 = $('#hs-hrhint', main); if (hh0) hh0.onclick = e => { if (!e.target.closest('.hs-teamask')) return; e.preventDefault(); this.teamAsk = true; this.crewMode = null; this.crewSet(true); };
     const docs = async kind => { try { const n = await withProgress(kind === 'pdf' ? 'Making the PDF…' : 'Making the Excel file…', () => kind === 'pdf' ? jtHsePdfMany(h.job, [h.id]) : jtHseWorkbook(h.job, [h.id])); jtLogOne(h.job.id, n); } catch (e) { toast(niceError(e), true); } };
     const pdf = $('#hs-pdf', main); if (pdf) pdf.onclick = () => docs('pdf');
     const xl = $('#hs-xl', main); if (xl) xl.onclick = () => docs('xlsx');
@@ -1155,8 +1206,14 @@ const jtHse = {
       const tot = $$('[data-pob]', main).reduce((a, i) => a + (+i.value || 0), 0), hrs = tot * hw;
       if ($('#hs-hx', main)) $('#hs-hx', main).textContent = jtNum(hw);
       const hh = $('#hs-hrhint', main), other = this.dayOther || 0;
-      if (hh) hh.innerHTML = other ? `${esc(this.dayWells)} already ${this.dayN === 1 ? 'has' : 'have'} <b>${jtNum(other)} h</b> on this day${other + hw > shift ? `. <span class="jt-warn">With ${jtNum(hw)} h here that’s ${jtNum(other + hw)} h, more than the ${jtNum(shift)}-hour shift: the crew would be counted twice.</span>` : `, so this well has ${jtNum(hw)} h (${jtNum(other + hw)} h for the day).`}`
-        : `The whole ${jtNum(shift)}-hour shift, unless the crew moved to another well that day. Then put the hours spent here.`;
+      // 3.0.16h: a second well on the same day is either the same crew (hours split) or a separate crew (its own shift)
+      const W = esc(this.dayWells), has = this.dayN === 1 ? 'has' : 'have', mode = this.crewMode, typed = $('#hs-hours', main)?.value !== '';
+      if (hh) hh.innerHTML = !other ? `The whole ${jtNum(shift)}-hour shift, unless the crew moved here from another well that day. Then put the hours spent here.`
+        : !mode ? `<span class="jt-warn">Choose above: the same crew moved here from ${W}, or a separate crew.</span>`
+        : mode === 'sep' && this.teamApart && !this.teamAsk ? `Each well has its own team, so this well counts only its own people, for the whole ${jtNum(shift)}-hour shift unless they stopped early. <a href="#" class="hs-teamask">The same people moved here from ${W}?</a>`
+        : mode === 'sep' ? `A separate crew from ${W}: count only the people on this well in POB.${other + hw > 24 ? ` <span class="jt-warn">Nest can’t take more than 24 hours across the wells on one day (${W} ${has} ${jtNum(other)} h).</span>` : ` Leave the box empty for the whole ${jtNum(shift)}-hour shift.`}`
+        : other >= shift && !typed ? `<span class="jt-warn">${W} already ${has} the whole ${jtNum(shift)}-hour shift.</span> Set its hours first${this.dayIds?.length === 1 ? ` (<a href="#/jt/hse/${this.dayIds[0]}">open its HSE report</a>)` : ''}, for example the morning there, then put the rest here.`
+        : `${W} already ${has} <b>${jtNum(other)} h</b> on this day${other + hw > shift ? `. <span class="jt-warn">With ${jtNum(hw)} h here that’s ${jtNum(other + hw)} h, more than the ${jtNum(shift)}-hour shift: the crew would be counted twice.</span>` : `, so this well has ${jtNum(hw)} h (${jtNum(other + hw)} h for the day).`}`;
       $('#hs-tot', main).textContent = tot; $('#hs-hrs', main).textContent = jtNum(hrs) || 0; $('#hs-cum', main).textContent = jtNum((+h.prior?.man_hours || 0) + hrs) || 0;
       $('#hs-mh', main).textContent = tot ? `${tot} on board · ${jtNum(hrs)} man-hours` : '';
       const hz = $$('.jt-hz', main).map(r => $('.jt-hzt button.on', r)?.dataset.v);
@@ -1180,17 +1237,36 @@ const jtHse = {
     this.dayCheck = async (fill) => {
       const p = this.collect(main); if (!p.well_id || !p.report_date || h.offline || !navigator.onLine) return;
       try {
-        const rs = (await q(sb.from('jt_hse').select('id,well_id,hours').eq('job_id', h.job.id).eq('report_date', p.report_date))).filter(x => x.well_id !== p.well_id && x.id !== h.id);
+        const rs = (await q(sb.from('jt_hse').select('id,well_id,hours,separate').eq('job_id', h.job.id).eq('report_date', p.report_date))).filter(x => x.well_id !== p.well_id && x.id !== h.id);
         const shift = +h.shift_hours || 12;
         this.dayOther = rs.reduce((a, x) => a + (+x.hours || shift), 0); this.dayN = rs.length;
-        this.dayWells = rs.map(x => (h.wells || []).find(w => w.id === x.well_id)?.name || 'Another well').join(' and ');
+        this.dayWells = rs.map(x => (h.wells || []).find(w => w.id === x.well_id)?.name || 'Another well').join(' and '); this.dayIds = rs.map(x => x.id);
+        // a saved report: empty hours (or more than the shift with the other wells) means a separate crew
         const hi = $('#hs-hours', main);
-        if (fill && hi && hi.value === '' && this.dayOther > 0) { hi.value = Math.max(shift - this.dayOther, 0.5); keep(); }
-        sums();
+        // 32e: wells worked by their own teams are separate crews without asking (unless someone says the same people moved)
+        const core = id => (h.wells || []).find(w => w.id === id)?.team || [];
+        this.teamApart = !!(rs.length && core(p.well_id).length && rs.every(x => core(x.well_id).length));
+        if (!this.dayOther) this.crewMode = null;
+        else if (!this.crewMode && h.id && h.separate != null && p.well_id === h.well_id && p.report_date === h.report_date) this.crewMode = h.separate ? 'sep' : 'same';
+        else if (!this.crewMode && this.teamApart && !this.teamAsk) this.crewMode = 'sep';
+        else if (!this.crewMode && h.id) this.crewMode = !hi?.value || this.dayOther + (+hi.value) > shift ? 'sep' : 'same';
+        this.crewSet(fill);
       } catch (e) { }
     };
+    // show the crew question when another well has an HSE report that day; the same crew gets the rest of the shift
+    this.crewSet = (fill) => {
+      const qn = $('#hs-crewq', main), hi = $('#hs-hours', main), shift = +h.shift_hours || 12, other = this.dayOther || 0;
+      if (qn) { qn.hidden = !other || (this.teamApart && !this.teamAsk && this.crewMode === 'sep'); $('#hs-crewqw', main).textContent = other ? `${this.dayWells} already ${this.dayN === 1 ? 'has' : 'have'} an HSE report on this day.` : ''; $$('[data-cm]', qn).forEach(b => b.classList.toggle('on', b.dataset.cm === this.crewMode)); }
+      if (fill && hi && this.crewMode === 'same' && hi.value === '' && other < shift) { hi.value = this.autoHrs = shift - other; keep(); }
+      sums();
+    };
+    $$('[data-cm]', main).forEach(b => b.onclick = () => {
+      const hi = $('#hs-hours', main); this.crewMode = b.dataset.cm;
+      if (this.crewMode === 'sep' && hi && this.autoHrs != null && +hi.value === +this.autoHrs) { hi.value = ''; this.autoHrs = null; }
+      this.crewSet(true); keep();
+    });
     this.dayCheck(!h.id);
-    ['well_id', 'report_date'].forEach(n => $(`[name=${n}]`, main)?.addEventListener('change', () => this.dayCheck(!h.id)));
+    ['well_id', 'report_date'].forEach(n => $(`[name=${n}]`, main)?.addEventListener('change', () => { if (!h.id) { this.crewMode = null; this.teamAsk = false; } this.dayCheck(!h.id); }));
     const dis = $('#hs-discard', main); if (dis) dis.onclick = () => { try { localStorage.removeItem(this.key); } catch (e) { } render({ quiet: true }); };
     // a new report moved to another well or day: that day may already have one, and the totals before it change
     if (!h.id) ['well_id', 'report_date'].forEach(n => $(`[name=${n}]`, main).addEventListener('change', async () => {
@@ -1204,6 +1280,7 @@ const jtHse = {
     const save = async submit => {
       const p = this.collect(main);
       if (!p.well_id) return toast('Choose the well.', true);
+      if (this.dayOther && !this.crewMode) { $('#hs-crewq', main)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); return toast(`Say whether this is the same crew as ${this.dayWells} or a separate crew.`, true); }
       if (p.hazards.some(x => !x.desc)) return toast('Describe each hazard (or remove the empty one).', true);
       if (p.hazards.some(x => !x.type)) return toast('Mark each hazard UA (unsafe act) or UC (unsafe condition).', true);
       if ($$('[data-inc]', main).some(i => +i.value > 0) && !String(p.hse_comment || '').trim()) return toast('Say in the HSE comment what happened today.', true);

@@ -2321,3 +2321,34 @@ select[name=well_id]:disabled { background-color: var(--steel); color: var(--ink
 .jt-wellhint { display: block; } .jt-wellhint svg { width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; }
 .jt-wellhint a { color: var(--brand-deep); font-weight: 600; text-decoration: none; } .jt-wellhint a:hover { text-decoration: underline; }
 .jt-chadd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* 3.0.16h: HSE report, a second well on the same day: same crew or a separate crew */
+.jt-crewq { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; border: 1px solid #F2C9A8; background: #FFF6EF; border-radius: var(--radius-s); padding: 12px 14px; margin-bottom: 14px; }
+.jt-crewq[hidden] { display: none; }
+.jt-crewqt { font-size: 14px; flex: 1 1 260px; } 
+.jt-crewq .seg button { padding: 8px 14px; }
+@media (max-width: 640px) { .jt-crewq .seg { display: flex; width: 100%; } .jt-crewq .seg button { flex: 1; white-space: normal; } }
+/* 32e: teams per well and finished wells */
+.jt-wells .jt-wellrow { display: flex; gap: 10px 14px; align-items: flex-start; flex-wrap: wrap; }
+.jt-wmain { flex: 1 1 320px; min-width: 0; }
+.jt-wbtns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.jt-wbtns .btn svg { width: 14px; height: 14px; }
+.jt-wellrow.fin .name { color: var(--muted); }
+.jt-wteam { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.jt-wteam b { color: var(--ink); font-weight: 600; }
+.jt-wkey { display: inline-flex; align-items: flex-start; gap: 5px; } .jt-wkey > svg { margin-top: 2px; } .jt-wkey svg { width: 14px; height: 14px; flex: none; }
+.jt-wchips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.jt-wchip { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 10px; background: #EEF0F1; border: 1px solid var(--line); color: var(--ink); }
+.jt-wchip.key { background: var(--ok-bg); border-color: #BFE3CE; color: var(--ok); }
+.jt-wchip.fin { opacity: .55; }
+.jt-teamlist { display: grid; gap: 6px; max-height: 46vh; overflow: auto; padding: 2px; }
+.jt-teamrow { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); margin: 0; }
+.jt-teamrow input { margin-top: 3px; } .jt-teamrow .sub { color: var(--muted); font-size: 13px; }
+.jt-teamrow.on { background: #FFF6F2; border-color: #F3C2B3; }
+.jt-donewells { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--muted); border-top: 1px solid #EEF0F2; }
+.jt-donewells svg { width: 15px; height: 15px; flex: none; margin-top: 2px; }
+.jt-wellpick li.jt-notmine { cursor: default; background: #FAFAFB; } .jt-wellpick li.jt-notmine .name { color: var(--muted); }
+.jt-crewrow.withwell { grid-template-columns: 1.3fr 1.1fr 1.2fr .9fr 1fr auto; }
+@media (max-width: 640px) {
+  .jt-wbtns { justify-content: flex-start; width: 100%; }
+  .jt-crewrow.withwell { grid-template-columns: 1fr 1fr; }
+}
